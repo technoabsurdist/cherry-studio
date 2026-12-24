@@ -1,16 +1,27 @@
 import '@testing-library/jest-dom/vitest'
-import { MockUseDataApiUtils } from '@test-mocks/renderer/useDataApi'
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
+import { mockUseQuery } from '@test-mocks/renderer/useDataApi'
 import { MockUsePreferenceUtils } from '@test-mocks/renderer/usePreference'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createInstance } from 'i18next'
+import type { PropsWithChildren } from 'react'
 import { I18nextProvider } from 'react-i18next'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { useRedactionSettings } from '@renderer/hooks/useRedactionSettings'
 import en from '@renderer/i18n/locales/en-us.json'
-import { DEFAULT_REDACTION_SETTINGS, type RedactionSettings } from '@shared/data/types/redaction'
+import { getSettingDomId } from '@renderer/pages/settings/settingsSearch/types'
+import { Route as RedactionRoute } from '@renderer/routes/settings/redaction'
+import {
+  DEFAULT_REDACTION_SETTINGS,
+  type RedactionOverviewStats,
+  type RedactionSettings
+} from '@shared/data/types/redaction'
 
+import { entries, route } from '../redaction.search'
 import { RedactionSettings as RedactionSettingsPage } from '../RedactionSettings'
+import { RulesConfigTab } from '../RulesConfigTab'
 
 const { mockIpcRequest, mockToastSuccess, mockToastError, mockUseLocalModel } = vi.hoisted(() => ({
   mockIpcRequest: vi.fn(),
@@ -25,22 +36,40 @@ vi.mock('@renderer/ipc', () => ({ ipcApi: { request: mockIpcRequest, on: vi.fn((
 vi.mock('@renderer/services/toast', () => ({
   toast: { success: mockToastSuccess, error: mockToastError }
 }))
-
 vi.mock('@renderer/hooks/useLocalModel', () => ({
   useLocalModel: () => mockUseLocalModel()
 }))
 vi.mock('@renderer/hooks/useProvider', () => ({
   useProviders: () => ({
-    providers: [{ id: 'openai', name: 'OpenAI' }]
+    providers: Array.from({ length: 15 }, (_, index) => ({ id: 'id-' + index, name: 'Provider ' + index }))
   })
 }))
 
 const i18n = createInstance()
-const page = () => (
-  <I18nextProvider i18n={i18n}>
-    <RedactionSettingsPage />
-  </I18nextProvider>
-)
+
+function Locale({ children }: PropsWithChildren) {
+  return <I18nextProvider i18n={i18n}>{children}</I18nextProvider>
+}
+
+function openPage(href = route) {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  const root = createRootRoute()
+  const page = createRoute({
+    getParentRoute: () => root,
+    path: '/settings/redaction',
+    validateSearch: RedactionRoute.options.validateSearch,
+    component: RedactionSettingsPage
+  })
+  const router = createRouter({
+    routeTree: root.addChildren([page]),
+    history: createMemoryHistory({ initialEntries: [href] })
+  })
+  render(<RouterProvider router={router} />, { wrapper: Locale })
+}
+
+function Config() {
+  return <RulesConfigTab controller={useRedactionSettings()} />
+}
 
 describe('RedactionSettings', () => {
   beforeAll(async () => {
@@ -63,7 +92,7 @@ describe('RedactionSettings', () => {
       failureMode: 'fail-open',
       retentionDays: 30
     })
-    MockUseDataApiUtils.mockQueryData('/redaction/overview', {
+    const overview: RedactionOverviewStats = {
       days: 30,
       redactedCount: 12,
       distinctValueCount: 3,
@@ -78,19 +107,31 @@ describe('RedactionSettings', () => {
       timeline: [],
       sources: [],
       flowEdges: []
-    })
+    }
+    mockUseQuery.mockImplementation((path) => ({
+      data: path === '/redaction/overview' ? overview : [],
+      isLoading: false,
+      isRefreshing: false,
+      refetch: vi.fn(),
+      mutate: vi.fn()
+    }))
   })
 
-  it('sends independent edits before preferences refresh and enables layers on the committed update', async () => {
+  it('opens recorded stats while paused and sends independent edits before preferences refresh', async () => {
     const user = userEvent.setup()
     const pending = Promise.withResolvers<void>()
     mockIpcRequest.mockReturnValue(pending.promise)
-    const { rerender } = render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
-    const secretsSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.secrets.title'] })
-    expect(secretsSwitch).toBeDisabled()
+    openPage()
+    const config = { name: en['settings.redaction.tabs.config'] }
+    const master = { name: en['settings.redaction.master_toggle'] }
+    const secrets = { name: en['settings.redaction.layers.secrets.title'] }
+    const stats = await screen.findByRole('region', { name: en['settings.redaction.tabs.overview'] })
+    expect(within(stats).getByText('12')).toBeInTheDocument()
+    expect(screen.getByRole('switch', master)).not.toBeChecked()
+    await user.click(screen.getByRole('button', config))
+    expect(await screen.findByRole('switch', secrets)).toBeDisabled()
 
-    await user.click(screen.getByRole('switch', { name: en['settings.redaction.master_toggle'] }))
+    await user.click(screen.getByRole('switch', master))
     await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_closed'] }))
     await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.retention.days_7'] }))
 
@@ -102,22 +143,26 @@ describe('RedactionSettings', () => {
     expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', { action: 'retentionDays', value: 7 })
 
     pending.resolve()
-    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
       ...DEFAULT_REDACTION_SETTINGS,
       enabled: true,
       failureMode: 'fail-closed',
       retentionDays: 7
     })
-    rerender(page())
-    expect(secretsSwitch).toBeEnabled()
+    await user.click(screen.getByRole('button', { name: en['common.back'] }))
+    const openConfig = await screen.findByRole('button', config)
+    expect(screen.getByRole('switch', master)).toBeChecked()
+    await user.click(openConfig)
+    expect(await screen.findByRole('switch', secrets)).toBeEnabled()
     expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
+    await user.click(screen.getByRole('switch', master))
+    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', { action: 'enabled', value: false })
   })
 
   it('reports failed strict-mode changes and keeps the saved mode selected', async () => {
     const user = userEvent.setup()
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
-    render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
+    render(<Config />, { wrapper: Locale })
 
     await user.click(screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_closed'] }))
 
@@ -125,6 +170,37 @@ describe('RedactionSettings', () => {
     expect(
       screen.getByRole('radio', { name: en['settings.redaction.reliability.failure_mode.fail_open'] })
     ).toBeChecked()
+  })
+
+  it('keeps the reporting period available and retries only the failed statistics when both queries fail', async () => {
+    const user = userEvent.setup()
+    const retryStats = vi.fn()
+    const retryRecords = vi.fn()
+    mockUseQuery.mockImplementation((path) => ({
+      error: new Error('Unavailable'),
+      isLoading: false,
+      isRefreshing: false,
+      refetch: path === '/redaction/overview' ? retryStats : retryRecords,
+      mutate: vi.fn()
+    }))
+    openPage()
+
+    const week = await screen.findByRole('radio', { name: en['settings.redaction.reliability.retention.days_7'] })
+    await user.click(week)
+    expect(week).toBeChecked()
+    const stats = within(screen.getByRole('region', { name: en['settings.redaction.tabs.overview'] }))
+    expect(stats.getByText(en['settings.redaction.overview.load_failed'])).toBeInTheDocument()
+    expect(screen.getByText(en['settings.redaction.audit.load_failed'])).toBeInTheDocument()
+    await user.click(stats.getByRole('button', { name: en['common.retry'] }))
+    expect(retryStats).toHaveBeenCalledOnce()
+    expect(retryRecords).not.toHaveBeenCalled()
+  })
+
+  it('opens the settings search result at the matching configuration group', async () => {
+    const target = entries.find((entry) => entry.titleKey === 'settings.redaction.whitelist.title')!
+    openPage(target.panel ? route + '?panel=' + target.panel : route)
+    const heading = await screen.findByRole('heading', { name: en['settings.redaction.whitelist.title'] })
+    expect(document.getElementById(getSettingDomId(route, target.anchorId))).toContainElement(heading)
   })
 
   it('handles local NER download, cancellation and activation, preserving concurrent edits on removal', async () => {
@@ -142,20 +218,19 @@ describe('RedactionSettings', () => {
     })
     mockUseLocalModel.mockReturnValue({ status: 'not_downloaded', percent: 0, download, cancel, remove })
 
-    const { rerender } = render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.layers.local_model.download_model'] }))
+    const { rerender } = render(<Config />, { wrapper: Locale })
+    await user.click(screen.getByRole('button', { name: en['common.download'] }))
     expect(download).toHaveBeenCalledTimes(1)
     expect(screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })).toBeDisabled()
 
     mockUseLocalModel.mockReturnValue({ status: 'downloading', percent: 42, download, cancel, remove })
-    rerender(page())
+    rerender(<Config />)
     expect(screen.getAllByText('42%').length).toBeGreaterThanOrEqual(1)
     await user.click(screen.getByRole('button', { name: en['settings.dependencies.localModels.cancel'] }))
     expect(cancel).toHaveBeenCalledTimes(1)
 
     mockUseLocalModel.mockReturnValue({ status: 'ready', percent: 100, download, cancel, remove })
-    rerender(page())
+    rerender(<Config />)
     const localModelSwitch = screen.getByRole('switch', { name: en['settings.redaction.layers.local_model.title'] })
     expect(localModelSwitch).toBeEnabled()
     await user.click(localModelSwitch)
@@ -171,7 +246,7 @@ describe('RedactionSettings', () => {
       layers: { ...DEFAULT_REDACTION_SETTINGS.layers, localModel: true }
     })
 
-    rerender(page())
+    rerender(<Config />)
     const removeButton = screen.getByRole('button', { name: en['settings.redaction.layers.local_model.remove_model'] })
     await user.click(removeButton)
     expect(removeButton).toBeDisabled()
@@ -199,43 +274,59 @@ describe('RedactionSettings', () => {
     })
   })
 
-  it('validates regex syntax and keeps the rule draft until a save succeeds', async () => {
+  it('rejects invalid regex syntax and keeps the corrected rule draft until a save succeeds', async () => {
     const user = userEvent.setup()
-    render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
-    const name = screen.getByPlaceholderText(en['settings.redaction.custom_rules.name_placeholder'])
-    const pattern = screen.getByPlaceholderText(en['settings.redaction.custom_rules.pattern_placeholder'])
-    const add = screen.getByRole('button', { name: en['settings.redaction.custom_rules.add'] })
-    await user.type(name, 'InternalID')
-    await user.click(screen.getByRole('switch', { name: en['settings.redaction.custom_rules.regex'] }))
-    await user.type(pattern, '[[unclosed')
-    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.redaction.custom_rules.error.invalid_regex'])
-    expect(add).toBeDisabled()
+    const { rerender } = render(<Config />, { wrapper: Locale })
 
-    await user.clear(pattern)
-    await user.type(pattern, 'PROJ-\\d+')
+    await user.click(screen.getByRole('button', { name: en['settings.redaction.custom_rules.add'] }))
+    const nameInput = screen.getByRole('textbox', { name: en['settings.redaction.custom_rules.name_placeholder'] })
+    const patternInput = screen.getByRole('textbox', {
+      name: en['settings.redaction.custom_rules.pattern_placeholder']
+    })
+    const regexToggle = screen.getByRole('radio', { name: en['settings.redaction.custom_rules.regex'] })
+    const addRuleButton = screen.getByRole('button', { name: en['common.add'] })
+
+    await user.type(nameInput, 'InternalID')
+    await user.click(regexToggle)
+    await user.type(patternInput, '[[unclosed')
+
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.redaction.custom_rules.error.invalid_regex'])
+    expect(addRuleButton).toBeDisabled()
+
+    await user.clear(patternInput)
+    await user.type(patternInput, 'PROJ-\\d+')
+    expect(addRuleButton).toBeEnabled()
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
-    await user.click(add)
+    await user.click(addRuleButton)
     await waitFor(() => expect(mockToastError).toHaveBeenCalledWith(en['common.save_failed']))
-    expect(name).toHaveValue('InternalID')
-    expect(pattern).toHaveValue('PROJ-\\d+')
+    expect(nameInput).toHaveValue('InternalID')
+    expect(patternInput).toHaveValue('PROJ-\\d+')
+    expect(regexToggle).toBeChecked()
     expect(mockToastSuccess).not.toHaveBeenCalled()
 
-    await user.click(add)
-    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
-      action: 'addRule',
-      rule: expect.objectContaining({ name: 'InternalID', pattern: 'PROJ-\\d+', isRegex: true })
+    await user.click(addRuleButton)
+    const rule = { name: 'InternalID', pattern: 'PROJ-\\d+', isRegex: true, category: 'custom', enabled: true }
+    expect(mockIpcRequest).toHaveBeenCalledTimes(2)
+    expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', { action: 'addRule', rule })
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      customRules: [{ ...rule, id: 'rule' }]
     })
-    await waitFor(() => expect(pattern).toHaveValue(''))
+    rerender(<Config />)
+    expect(screen.getByRole('switch', { name: 'InternalID' })).toBeChecked()
+    expect(screen.getByText('PROJ-\\d+')).toBeInTheDocument()
   })
 
-  it('retains both whitelist fields after a failed save and allows retry', async () => {
+  it('retains both whitelist fields after a failed save, allows retry and prevents duplicates', async () => {
     const user = userEvent.setup()
-    render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
-    const value = screen.getByPlaceholderText(en['settings.redaction.whitelist.value_placeholder'])
-    const note = screen.getByPlaceholderText(en['settings.redaction.whitelist.note_placeholder'])
-    const add = screen.getByRole('button', { name: en['settings.redaction.whitelist.add'] })
+    const { rerender } = render(<Config />, { wrapper: Locale })
+    const open = screen.getByRole('button', { name: en['settings.redaction.whitelist.add'] })
+    await user.click(open)
+    const field = { name: en['settings.redaction.whitelist.value_placeholder'] }
+    const value = screen.getByRole('textbox', field)
+    const note = screen.getByRole('textbox', { name: en['settings.redaction.whitelist.note_placeholder'] })
+    const add = screen.getByRole('button', { name: en['common.add'] })
     await user.type(value, 'safe-token')
     await user.type(note, 'Test fixture')
     mockIpcRequest.mockRejectedValueOnce(new Error('write failed'))
@@ -246,23 +337,72 @@ describe('RedactionSettings', () => {
     expect(mockToastSuccess).not.toHaveBeenCalled()
 
     await user.click(add)
-    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.update_settings', {
+    expect(mockIpcRequest).toHaveBeenCalledTimes(2)
+    expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', {
       action: 'addWhitelistItem',
       value: 'safe-token',
       note: 'Test fixture'
     })
-    await waitFor(() => expect(value).toHaveValue(''))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    MockUsePreferenceUtils.simulateExternalPreferenceChange('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      whitelist: [{ id: 'item', value: 'safe-token', note: 'Test fixture', createdAt: 1 }]
+    })
+    rerender(<Config />)
+    expect(screen.getByText('safe-token')).toBeInTheDocument()
+    await user.click(open)
+    await user.type(screen.getByRole('textbox', field), ' safe-token ')
+    expect(screen.getByRole('alert')).toHaveTextContent(en['settings.redaction.whitelist.exists'])
+    expect(screen.getByRole('button', { name: en['common.add'] })).toBeDisabled()
   })
 
-  it('clears logs and shows the recorded overview while paused', async () => {
+  it('lets the user exempt a provider beyond the first twelve without losing existing exemptions', async ({
+    onTestFinished
+  }) => {
+    if (!HTMLElement.prototype.scrollIntoView) {
+      HTMLElement.prototype.scrollIntoView = vi.fn()
+      onTestFinished(() => {
+        Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+      })
+    }
     const user = userEvent.setup()
+    MockUsePreferenceUtils.setPreferenceValue('feature.redaction.settings', {
+      ...DEFAULT_REDACTION_SETTINGS,
+      exemptProviderIds: ['id-0']
+    })
+    render(<Config />, { wrapper: Locale })
+    await user.click(screen.getByRole('combobox', { name: en['settings.redaction.exemptions.providers.title'] }))
+    const search = screen.getByPlaceholderText(en['settings.provider.search'])
+    await user.type(search, 'Provider 14')
+    await user.click(await screen.findByRole('option', { name: 'Provider 14' }))
+    expect(mockIpcRequest).toHaveBeenCalledExactlyOnceWith('redaction.update_settings', {
+      action: 'setProviderExemption',
+      providerId: 'id-14',
+      exempt: true
+    })
+
+    await user.clear(search)
+    await user.click(await screen.findByRole('option', { name: 'Provider 0' }))
+    expect(mockIpcRequest).toHaveBeenCalledTimes(2)
+    expect(mockIpcRequest).toHaveBeenLastCalledWith('redaction.update_settings', {
+      action: 'setProviderExemption',
+      providerId: 'id-0',
+      exempt: false
+    })
+  })
+
+  it('clears audit records only after confirmation', async () => {
+    const user = userEvent.setup()
+    render(<Config />, { wrapper: Locale })
     mockIpcRequest.mockResolvedValueOnce({ deletedCount: 4 })
-    render(page())
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.hero.open_config'] }))
-    await user.click(screen.getByRole('button', { name: en['settings.redaction.reliability.clear_logs.action'] }))
-    expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs')
-    await user.click(screen.getByRole('button', { name: en['common.back'] }))
-    expect(screen.getAllByText('12').length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByRole('button', { name: en['settings.redaction.overview.enable_cta'] })).toBeEnabled()
+    const action = { name: en['settings.redaction.reliability.clear_logs.action'] }
+    const open = screen.getByRole('button', action)
+    await user.click(open)
+    await user.click(screen.getByRole('button', { name: en['common.cancel'] }))
+    expect(mockIpcRequest).not.toHaveBeenCalledWith('redaction.clear_logs')
+    await user.click(open)
+    await user.click(within(screen.getByRole('dialog')).getByRole('button', action))
+    await waitFor(() => expect(mockIpcRequest).toHaveBeenCalledWith('redaction.clear_logs'))
+    expect(mockIpcRequest).toHaveBeenCalledTimes(1)
   })
 })
