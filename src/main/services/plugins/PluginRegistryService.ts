@@ -73,6 +73,7 @@ interface ActivationSession {
 
 interface PluginRecord {
   staged: boolean
+  pages?: ReadonlyMap<string, string>
   failedCleanups?: ActivationSession['asyncCleanups']
   retrySetupCleanup?: () => Promise<void>
   readonly module: ServerPluginModule
@@ -161,7 +162,12 @@ export class PluginRegistryService extends BaseService {
   }
 
   /** Register privately until the manager commits the verified installation. */
-  async preparePlugin(mod: ServerPluginModule, generation: number, signal: AbortSignal) {
+  async preparePlugin(
+    mod: ServerPluginModule,
+    generation: number,
+    signal: AbortSignal,
+    pages?: ReadonlyMap<string, string>
+  ) {
     signal.throwIfAborted()
     const retry = this.retrySetupCleanup(mod.id)
     if (retry) {
@@ -171,6 +177,7 @@ export class PluginRegistryService extends BaseService {
     const record = this.reserve(mod)
     const id = mod.id
     record.staged = true
+    record.pages = pages
     record.failedCleanups = []
     record.generation = generation - 1
     const dispose = async () => {
@@ -780,7 +787,7 @@ export class PluginRegistryService extends BaseService {
             PluginErrorCode.PERMISSION_DENIED,
             'Surface registration requires private server preparation'
           )
-        const surfaces = new SurfacePublication(provider, () => {
+        const surfaces = new SurfacePublication(provider, record.pages, () => {
           application.get('IpcApiService').broadcast('plugin.surface.reset', { pluginId, generation })
         })
         const windows = application.get('WindowManager')
@@ -788,6 +795,7 @@ export class PluginRegistryService extends BaseService {
         session.store.add(windows.onWindowDestroyed(release))
         session.store.add(windows.onWindowRendererReset(release))
         session.store.add(windows.onWindowReleasedToPool(release))
+        session.lifetime.signal.addEventListener('abort', () => surfaces.dispose(), { once: true })
         session.surfaces = surfaces
         session.store.addCleanup(() => {
           session.surfaces = undefined

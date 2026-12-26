@@ -1,7 +1,7 @@
 import * as z from 'zod'
 
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
-import { surfaceOwner, surfaceReading, surfaceScope } from '@shared/utils/pluginSurfaces'
+import { pageRoute, surfaceOwner, surfaceReading, surfaceScope } from '@shared/utils/pluginSurfaces'
 
 import { defineRoute } from '../define'
 
@@ -192,6 +192,15 @@ export const pluginRequestSchemas = {
     input: surfaceOwner.extend({ scope: surfaceScope }),
     output: surfaceReading
   }),
+  'plugin.surface.select': defineRoute({
+    input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
+    output: z.uuid()
+  }),
+  'plugin.page.open': defineRoute({
+    input: surfaceOwner.omit({ instance: true }).extend({ route: pageRoute, dark: z.boolean() }),
+    output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
+  }),
+  'plugin.page.close': defineRoute({ input: z.strictObject({ id: z.uuid() }), output: z.void() }),
   'plugin.surface.release': defineRoute({
     input: surfaceOwner,
     output: z.void()
@@ -299,6 +308,7 @@ export type PluginEventSchemas = {
     readonly scope?: Readonly<Record<string, string>>
   }
   'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.page.closed': { id: string }
   'plugin.surface.reset': { pluginId: string; generation: number }
   'plugin.state_changed': Readonly<z.infer<typeof pluginDescriptorSummarySchema>>
   'plugin.replacement_changed': { pluginId: string; enabled: boolean }

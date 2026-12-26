@@ -19,7 +19,14 @@ import {
   type ProviderToken
 } from '../shared'
 import type { SurfaceProvider } from './surfaces'
-export type { SurfaceAction, SurfaceDeclaration, SurfaceProvider, SurfaceScope, SurfaceSnapshot } from './surfaces'
+export type {
+  SurfaceAction,
+  SurfaceDeclaration,
+  SurfacePageRequest,
+  SurfaceProvider,
+  SurfaceScope,
+  SurfaceSnapshot
+} from './surfaces'
 export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
 export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
 
