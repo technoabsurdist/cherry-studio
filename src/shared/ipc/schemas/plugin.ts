@@ -6,7 +6,9 @@ import {
   pageRoute,
   surfaceOwner,
   surfaceReading,
-  surfaceScope
+  surfaceScope,
+  workspaceChoice,
+  type workspaceProgress
 } from '@shared/utils/pluginSurfaces'
 
 import { defineRoute } from '../define'
@@ -157,6 +159,9 @@ const hostCallerSchema = z.discriminatedUnion('kind', [
 
 export type PluginHostCaller = z.infer<typeof hostCallerSchema>
 
+const workspaceOwner = surfaceOwner.omit({ instance: true })
+const workspaceOperation = workspaceOwner.extend({ operationId: z.string().min(1).max(256) })
+
 export const pluginRequestSchemas = {
   'plugin.host.call': defineRoute({
     input: z
@@ -202,6 +207,18 @@ export const pluginRequestSchemas = {
     input: surfaceOwner.extend({ revision: z.int().positive(), ref: z.string().min(1).max(256) }),
     output: z.uuid()
   }),
+  'plugin.workspace.list': defineRoute({
+    input: workspaceOwner.extend({ cursor: z.string().max(2048).optional() }),
+    output: z.strictObject({ items: z.array(workspaceChoice).max(100), next: z.string().max(2048).optional() })
+  }),
+  'plugin.workspace.resolve': defineRoute({
+    input: workspaceOperation.extend({ token: z.uuid(), phase: z.enum(['preflight', 'prepare']) }),
+    output: z.discriminatedUnion('status', [
+      z.strictObject({ status: z.literal('ready'), path: z.string().min(1).max(4096) }),
+      z.strictObject({ status: z.literal('background') })
+    ])
+  }),
+  'plugin.workspace.cancel': defineRoute({ input: workspaceOperation, output: z.void() }),
   'plugin.page.open': defineRoute({
     input: surfaceOwner.omit({ instance: true }).extend({ route: pageRoute, dark: z.boolean() }),
     output: z.strictObject({ id: z.uuid(), src: z.string(), partition: z.string() })
@@ -325,6 +342,7 @@ export type PluginEventSchemas = {
     readonly scope?: Readonly<Record<string, string>>
   }
   'plugin.access_changed': { readonly pluginId?: string }
+  'plugin.workspace.progress': z.infer<typeof workspaceOperation> & { progress: z.infer<typeof workspaceProgress> }
   'plugin.page.pending': { id: string; action: { token: string; kind: 'quote' | 'command'; preview: string } | null }
   'plugin.page.closed': { id: string }
   'plugin.surface.reset': { pluginId: string; generation: number }

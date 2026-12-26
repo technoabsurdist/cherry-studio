@@ -26,7 +26,10 @@ export type {
   SurfacePageRequest,
   SurfaceProvider,
   SurfaceScope,
-  SurfaceSnapshot
+  SurfaceSnapshot,
+  SurfaceWorkspaceChoice,
+  SurfaceWorkspaceSource,
+  WorkspaceProgress
 } from './surfaces'
 export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
 export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
