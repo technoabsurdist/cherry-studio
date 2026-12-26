@@ -230,6 +230,7 @@ describe('Built-in GitHub + VCS plugin real-Git integration', () => {
       },
       events: { emit: () => {} },
       hooks: { tap: () => noopDispose },
+      registerSurfaces: () => noopDispose,
       registerRpcRouter: (router) => {
         routers.set(pluginId, router)
         return noopDispose

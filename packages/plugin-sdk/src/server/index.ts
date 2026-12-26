@@ -18,7 +18,8 @@ import {
   type PluginRpcCallResponse,
   type ProviderToken
 } from '../shared'
-
+import type { SurfaceProvider } from './surfaces'
+export type { SurfaceAction, SurfaceDeclaration, SurfaceProvider, SurfaceScope, SurfaceSnapshot } from './surfaces'
 export { call, defineEvent, defineProvider, eventIterator, implement, oc, ORPCError, os }
 export type { AnyContractRouter, AnyRouter, PluginEventToken, ProviderToken }
 
@@ -213,6 +214,7 @@ export interface ServerPluginContext {
       handler: HookHandler<TInput, TOutput>
     ): Disposable
   }
+  registerSurfaces(provider: SurfaceProvider): void
   registerRpcRouter(router: AnyRouter): Disposable
   registerProvider<TProvider>(token: ProviderToken<TProvider>, provider: TProvider): Disposable
   getProviders<TProvider>(token: ProviderToken<TProvider>): readonly TProvider[]
