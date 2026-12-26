@@ -20,7 +20,7 @@ import type {
 import type { DeclarativeOptionsSchema, MenuContributionDescriptor, MenuId } from '@cherrystudio/protocol/ui/menu'
 
 import type { PluginApi, PluginNotificationInput, WindowApi } from '../api'
-import type { Disposable, ExecutionProfile, PluginEventToken } from '../shared'
+import type { Disposable, ExecutionProfile, PluginEventToken, SettingsFieldSchema } from '../shared'
 import {
   createPluginRpcClient,
   getPluginContextKey,
@@ -42,6 +42,7 @@ export type {
   PluginDiffViewProps,
   PluginEventToken,
   PluginNotificationInput,
+  SettingsFieldSchema,
   WindowApi
 }
 
@@ -156,18 +157,6 @@ export type AppLaunchpadPageSlotContribution =
  * navigation or routes to plugins.
  */
 export const appLaunchpadPageSlot = defineSlot<AppLaunchpadPageSlotContribution>('app.launchpad.page')
-
-export interface SettingsFieldSchema {
-  readonly key: string
-  readonly type: 'boolean' | 'string' | 'number' | 'select'
-  readonly labelKey: string
-  readonly descriptionKey?: string
-  readonly placeholderKey?: string
-  readonly sectionKey?: string
-  readonly inputKind?: 'text' | 'code' | 'path' | 'directory'
-  readonly defaultValue: unknown
-  readonly options?: readonly { readonly value: string; readonly labelKey: string }[]
-}
 
 export interface PluginSettingsComponentProps {
   readonly pluginId: string

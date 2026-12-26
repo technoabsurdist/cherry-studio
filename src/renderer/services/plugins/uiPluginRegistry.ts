@@ -193,7 +193,8 @@ export class UiPluginRegistry {
       generation,
       runtimeState
     }: { id: string; installState: string; revision?: number; generation?: number; runtimeState?: string },
-    initial = false
+    initial = false,
+    loadSurfaces?: () => Promise<{ createSurfaceModule: (id: string, generation: number, source: unknown) => UiModule }>
   ) {
     const previous = this.revisions.get(id)
     if (previous && (revision === undefined ? initial : revision <= previous.revision)) return
@@ -211,11 +212,23 @@ export class UiPluginRegistry {
         }
         return
       }
+      const surfaces = existing && 'views' in existing.module && existing.module.views
+      if (surfaces) {
+        if (enabled && runtimeState === 'active' && generation === surfaces.generation) return
+        this.publish(id)
+      }
       const source = enabled ? await ipcApi.request('plugin.ui_manifest', { pluginId: id }) : null
       if (this.revisions.get(id) !== current) return
+      if (source && typeof source === 'object' && 'kind' in source && source.kind === 'surfaces') {
+        if (!loadSurfaces || runtimeState !== 'active' || generation === undefined)
+          throw new Error('Unavailable surface host')
+        const { createSurfaceModule } = await loadSurfaces()
+        if (this.revisions.get(id) === current) this.activate(createSurfaceModule(id, generation, source), generation)
+        return
+      }
       const module = source ? parseUiManifest(source) : undefined
       if (module?.id === id && module.execution !== 'trusted-worker') this.activate(module)
-      else if (existing) this.publish(id)
+      else if (this.modules.has(id)) this.publish(id)
     } catch (error) {
       if (this.revisions.get(id) !== current) return
       if (!builtin && this.modules.has(id)) this.publish(id)
