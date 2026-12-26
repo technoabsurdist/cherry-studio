@@ -22,6 +22,7 @@ import type { SurfaceProvider } from './surfaces'
 export type {
   SurfaceAction,
   SurfaceDeclaration,
+  SurfacePageAction,
   SurfacePageRequest,
   SurfaceProvider,
   SurfaceScope,
