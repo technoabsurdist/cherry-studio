@@ -330,7 +330,8 @@ export interface GitHubAdapter {
   preflightCloneRepo(
     owner: string,
     repo: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    host?: string
   ): Promise<
     { readonly status: 'ready'; readonly path: string } | { readonly status: 'clone'; readonly targetPath: string }
   >
@@ -338,7 +339,7 @@ export interface GitHubAdapter {
     owner: string,
     repo: string,
     signal?: AbortSignal,
-    options?: { readonly onProgress?: (update: CloneProgressUpdate) => void }
+    options?: { readonly host?: string; readonly onProgress?: (update: CloneProgressUpdate) => void }
   ): Promise<{ readonly path: string; readonly reused: boolean }>
   listAccountRepos(
     input: { readonly query?: string; readonly limit?: number; readonly cursor?: string; readonly force?: boolean },
@@ -2885,8 +2886,13 @@ export function createGhCliGitHubAdapter(
         if (keyFlights.size === 0) activeFlights.delete(key)
       }
 
+      // Only forced reads own the loader. A cancelled probe must not publish a sign-out to other callers.
+      const loadSignal = force ? signal : undefined
       const isFlightCurrent = (): boolean =>
-        memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch && namespaceGeneration === flightNsGen && !token.invalidated
+        !loadSignal?.aborted &&
+        memoryCache.get<string>(CACHE_EPOCH_KEY) === epoch &&
+        namespaceGeneration === flightNsGen &&
+        !token.invalidated
 
       const flight: ManagedFlightContext = {
         seq: token.seq,
@@ -2899,7 +2905,7 @@ export function createGhCliGitHubAdapter(
 
       let rawPending: Promise<T>
       try {
-        rawPending = loader(force ? signal : undefined, flight)
+        rawPending = loader(loadSignal, flight)
       } catch (err) {
         releaseToken()
         throw err
@@ -5936,7 +5942,7 @@ export function createGhCliGitHubAdapter(
       return results.filter((item): item is { readonly path: string; readonly remoteName: string } => item !== null)
     },
 
-    async preflightCloneRepo(owner, repo, signal) {
+    async preflightCloneRepo(owner, repo, signal, host) {
       if (signal?.aborted) {
         throw new PluginError(PluginErrorCode.CANCELLED, 'Repository clone was cancelled', {
           outcome: 'not-dispatched'
@@ -5944,8 +5950,7 @@ export function createGhCliGitHubAdapter(
       }
       assertValidOwnerRepo(owner, repo)
       const reposRoot = resolveReposTargetRoot()
-      const settings = await getSettings()
-      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
+      const targetHost = resolveNormalizedGitHubHost(host ?? (await getSettings()).githubHost)
       const targetDir = resolveRepoTargetDir(reposRoot, targetHost, owner, repo)
       await assertSafeCloneDestination(reposRoot, targetDir)
 
@@ -6040,14 +6045,13 @@ export function createGhCliGitHubAdapter(
     },
 
     async cloneRepo(owner, repo, signal, options) {
-      const preflight = await this.preflightCloneRepo(owner, repo, signal)
+      const targetHost = resolveNormalizedGitHubHost(options?.host ?? (await getSettings()).githubHost)
+      const preflight = await this.preflightCloneRepo(owner, repo, signal, targetHost)
       if (preflight.status === 'ready') {
         return { path: preflight.path, reused: true }
       }
       const targetDir = preflight.targetPath
       const reposRoot = resolveReposTargetRoot()
-      const settings = await getSettings()
-      const targetHost = resolveNormalizedGitHubHost(settings.githubHost)
       const isDefaultHost = targetHost === DEFAULT_GITHUB_SETTINGS.githubHost
       const repoSpec = isDefaultHost ? `${owner}/${repo}` : `${targetHost}/${owner}/${repo}`
       const lockKey = normalizeCloneDirKey(targetDir)
