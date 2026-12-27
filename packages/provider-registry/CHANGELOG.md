@@ -1,5 +1,11 @@
 # @cherrystudio/provider-registry
 
+## 0.13.8
+
+### Patch Changes
+
+- [#30461](https://github.com/CherryHQ/cherry-studio/pull/30461) [`149d860`](https://github.com/CherryHQ/cherry-studio/commit/149d8603224f04733c81a23c3b2f2eba49d37c94) Thanks [@WhiteZeek](https://github.com/WhiteZeek)! - Send `reasoning_effort: "off"` when reasoning is disabled on Command Code Chat Completions to prevent HTTP 400 errors.
+
 ## 0.13.7
 
 ### Patch Changes
