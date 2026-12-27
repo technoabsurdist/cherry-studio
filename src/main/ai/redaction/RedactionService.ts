@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+
 import { application } from '@application'
 import { redactionAuditService } from '@data/services/RedactionAuditService'
 import { loggerService } from '@logger'
@@ -5,8 +7,10 @@ import {
   DEFAULT_REDACTION_SETTINGS,
   type RedactionLiveEvent,
   type RedactionRetentionDays,
-  type RedactionSettings
+  type RedactionSettings,
+  validateCustomRulePattern
 } from '@shared/data/types/redaction'
+import type { InputFor } from '@shared/ipc/types'
 
 import { RedactionBlockedError } from './RedactionBlockedError'
 import { redactTextWithSession, type RedactionHitSummary, SessionMapperRegistry } from './sessionMapper'
@@ -122,29 +126,55 @@ export class RedactionService {
     return redactionAuditService.revealOriginalByHash(valueHash)
   }
 
-  async whitelistByHash(valueHash: string, note?: string): Promise<boolean> {
-    const original = redactionAuditService.revealOriginalByHash(valueHash)
-    if (!original) return false
-
+  async updateSettings(change: InputFor<'redaction.update_settings'>): Promise<void> {
+    // PreferenceService updates its cache before awaiting notifications. Keep the read and write in one turn.
     const preferences = application.get('PreferenceService')
-    const current = preferences.get('feature.redaction.settings') ?? DEFAULT_REDACTION_SETTINGS
-    const normalized = original.trim()
-    if (!normalized) return false
-    if (current.whitelist.some((item) => item.value === normalized)) return true
+    const current = preferences.get('feature.redaction.settings')
+    const save = (patch: Partial<RedactionSettings>) =>
+      preferences.set('feature.redaction.settings', { ...current, ...patch })
 
-    const next: RedactionSettings = {
-      ...current,
-      whitelist: [
-        ...current.whitelist,
-        {
-          id: `wl-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          value: normalized,
-          ...(note ? { note } : {}),
-          createdAt: Date.now()
+    switch (change.action) {
+      case 'enabled':
+      case 'failureMode':
+      case 'retentionDays':
+      case 'exemptLocalModels':
+        return save({ [change.action]: change.value })
+      case 'setLayer':
+        return save({ layers: { ...current.layers, [change.layer]: change.enabled } })
+      case 'addRule':
+        if (validateCustomRulePattern(change.rule.pattern, change.rule.isRegex)) {
+          throw new Error('Invalid redaction rule pattern')
         }
-      ]
+        return save({ customRules: [...current.customRules, { ...change.rule, id: `rule-${randomUUID()}` }] })
+      case 'toggleRule':
+        return save({
+          customRules: current.customRules.map((rule) =>
+            rule.id === change.id ? { ...rule, enabled: change.enabled } : rule
+          )
+        })
+      case 'removeRule':
+        return save({ customRules: current.customRules.filter((rule) => rule.id !== change.id) })
+      case 'addWhitelistItem': {
+        if (current.whitelist.some((item) => item.value === change.value)) return
+        const note = change.note?.trim()
+        const item = { id: `wl-${randomUUID()}`, value: change.value, ...(note ? { note } : {}), createdAt: Date.now() }
+        return save({ whitelist: [...current.whitelist, item] })
+      }
+      case 'removeWhitelistItem':
+        return save({ whitelist: current.whitelist.filter((item) => item.id !== change.id) })
+      case 'setProviderExemption':
+        return save({
+          exemptProviderIds: change.exempt
+            ? [...new Set([...current.exemptProviderIds, change.providerId])]
+            : current.exemptProviderIds.filter((id) => id !== change.providerId)
+        })
     }
-    await preferences.set('feature.redaction.settings', next)
+  }
+
+  async whitelistByHash(valueHash: string, note?: string): Promise<boolean> {
+    const value = redactionAuditService.revealOriginalByHash(valueHash)?.trim()
+    if (!value) return false
+    await this.updateSettings({ action: 'addWhitelistItem', value, note })
     return true
   }
 
