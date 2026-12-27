@@ -53,7 +53,6 @@ Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱
 - 默认关闭状态下零运行时开销，不改动既有聊天记录与提供方行为。
 - 开启 L3 的用户仅需一次性下载约 39 MB 模型（复用 `onnxruntime-node`），推理在独立进程中执行；冷启动或瞬时卡顿会在 150 ms 后于 `fail-open` 模式下静默降级至 L1+L2。
 - 卸载 `astrlink-guard-int8` 时，`taskHooks.ts` 会自动关闭 `layers.localModel`，避免配置与本地资产状态不一致。
-- 全部 12 项验收标准已在 14 个 PR 的 Stack（三波交付）中完成覆盖。
 
 ## 验证
 
@@ -66,6 +65,6 @@ Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱
 - AC7 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`：已验证工具调用 JSON 参数还原保持合法语法，且厂商加密/签名块保持原样。
 - AC8 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`：已验证检测器异常与 L3 超时在 `fail-open` 模式下安全降级（放行原文本/L1+L2 结果并记录 `status = 'degraded'`），在 `fail-closed` 模式下抛出 `RedactionBlockedError`。
 - AC9 — `pnpm test:main src/main/data/services/__tests__/RedactionAuditService.test.ts src/main/ai/redaction/__tests__/valueCrypto.test.ts` 与 `pnpm db:migrations:check`：已验证 SQLite 迁移 `0068_redaction_audit.sql`、`safeStorage` 加密及 `masked_only` 降级、默认打码响应以及 7/30 天清理与手动清空。
-- AC10 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`：已验证本地提供方、回环地址与显式提供方/模型豁免均跳过拦截。
-- AC11 — `pnpm test:renderer src/renderer/pages/settings/ToolSettings/RedactionSettings/__tests__/RedactionSettings.test.tsx` 与 Electron CDP `/settings/redaction` 实机验证：已验证总开关、双 Tab、分层开关、`astrlink-guard-int8` 下载/取消/移除控件、自定义规则校验、白名单、豁免、失败模式、保留期与清空日志。
-- AC12 — `pnpm --filter @cherrystudio/provider-registry test && pnpm build:utility-process && pnpm test:main src/main/ai/localModel/installation/__tests__/modelBundles.test.ts src/main/ai/localModel/capabilities/__tests__/taskHooks.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/bioDecoder.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/RedactionInferenceService.test.ts src/main/ai/localModel/runtime/utilityEntries/__tests__/inferenceRedactionHandlers.test.ts`：已验证第二波概览/流向/审计 UI 测试（7/7）、`astrlink-guard-int8` 目录固定、独立 utility 进程构建（`inference-redaction.js`）、BIO 解码、150 ms 超时与 3 次失败 / 30 秒熔断器。
+- AC10 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts src/main/ipc/handlers/__tests__/redaction.test.ts src/main/data/services/__tests__/ProviderService.delete.test.ts` 本地及回环地址豁免受本地模型开关控制。显式豁免按服务商或包含服务商前缀的完整模型 ID 生效。删除自定义服务商时，同一事务会撤销该服务商及其模型的豁免。
+- AC11 — `pnpm test:renderer src/renderer/pages/settings/ToolSettings/RedactionSettings/__tests__/RedactionSettings.test.tsx` 从概览进入“规则与配置”。测试覆盖导航、连续修改、保存失败、检测层开关、下载与移除状态、规则校验、白名单、豁免和清空记录前的确认。
+- AC12 — `pnpm test:main src/main/ai/localModel/installation/__tests__/modelBundles.test.ts src/main/ai/localModel/capabilities/__tests__/taskHooks.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/bioDecoder.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/RedactionInferenceService.test.ts src/main/ai/localModel/runtime/utilityEntries/__tests__/inferenceRedactionHandlers.test.ts` 测试覆盖七个固定版本的模型文件、安装与卸载钩子、分词位置、窗口重叠、无效推理结果、150 毫秒超时，以及连续三次失败后熔断 30 秒。
