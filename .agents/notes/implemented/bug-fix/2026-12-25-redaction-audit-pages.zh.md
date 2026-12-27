@@ -12,6 +12,8 @@ Status: implemented
 
 每次按偏移量读取 51 条，展示前 50 条。用多读的一条判断当前筛选条件下是否还有下一页。仅为可见页保留局部 SWR 缓存。收到 DataApi 通知时刷新概览、列表和打开的详情。请求详情禁用沿用上一个查询键的数据。
 
+趋势图、请求分组与详情统一使用 UTC 日期。隐藏标签页或窗口时，重新遮盖原文并丢弃尚未返回的查看结果。从配置页返回后重新读取统计数据，避免刷新失败时显示已清空的记录。即使检测降级，来源摘要也只报告计数。
+
 ## Alternatives considered
 
 未筛选的总数无法判断筛选后的最后一页。只刷新当前查询时，返回已有缓存的视图仍会显示已删除的预览。仅关闭请求去重，仍可能在新查询返回前显示旧预览。
@@ -24,3 +26,4 @@ Status: implemented
 
 - Regression — `AuditConsoleSection.test.tsx` 验证翻页、清理、等待详情时的操作，以及延迟加载先前访问过的按值列表。
 - Regression — Electron 实测 52 条记录，末页两条均可见。清理会移除已打开详情中的过期命中，仅有一条的末页清空后会返回满 50 条的第一页。
+- Regression — `AuditConsoleSection.test.tsx` 覆盖 UTC 跨日和查看原文期间隐藏视图。`RedactionSettings.test.tsx` 验证清空记录后重新读取失败及重试成功。`OverviewHeroCard.test.tsx` 验证降级且无命中的来源摘要。
