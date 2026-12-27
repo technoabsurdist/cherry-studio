@@ -88,6 +88,14 @@ describe('redaction engine and false-positive filter', () => {
     expect(spans).toEqual([])
   })
 
+  it('hides at least one character even for short identifiers and literal masks', () => {
+    expect(maskValuePreview('a@example.com', 'email')).toBe('***@example.com')
+    expect(maskValuePreview('1234567', 'phone').replaceAll('*', '')).not.toBe('1234567')
+    for (const original of ['x', '*', '**', '***', '****', 'ab****', 'abcd****xyz']) {
+      expect(maskValuePreview(original, 'password')).not.toContain(original)
+    }
+  })
+
   it('respects layer toggles and generates masked previews and deterministic hashes', () => {
     const offSettings: RedactionSettings = {
       ...DEFAULT_REDACTION_SETTINGS,
