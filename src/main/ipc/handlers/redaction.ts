@@ -24,9 +24,5 @@ export const redactionHandlers: IpcHandlersFor<typeof redactionRequestSchemas> =
   'redaction.clear_logs': async (_, context) => {
     requireManagedSender(context)
     return { deletedCount: redactionService.clearLogs() }
-  },
-  'redaction.cleanup_expired': async ({ retentionDays }, context) => {
-    requireManagedSender(context)
-    return { deletedCount: redactionService.cleanupExpired(retentionDays) }
   }
 }

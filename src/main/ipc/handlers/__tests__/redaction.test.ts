@@ -11,8 +11,7 @@ import { redactionHandlers } from '../redaction'
 
 const audit = vi.hoisted(() => ({
   revealOriginalByHash: vi.fn(() => 'from-audit'),
-  clearAll: vi.fn(),
-  cleanupExpired: vi.fn()
+  clearAll: vi.fn()
 }))
 vi.mock('@data/services/RedactionAuditService', () => ({ redactionAuditService: audit }))
 
@@ -31,15 +30,13 @@ describe('redaction commands', () => {
     ['redaction.update_settings', { action: 'enabled', value: true }],
     ['redaction.reveal_value', { valueHash: 'hash' }],
     ['redaction.whitelist_by_hash', { valueHash: 'hash' }],
-    ['redaction.clear_logs', undefined],
-    ['redaction.cleanup_expired', {}]
+    ['redaction.clear_logs', undefined]
   ] as const)('refuses %s from an unmanaged sender before accessing private data', async (route, input) => {
     await expect(router.dispatch(route, input, { senderId: null })).rejects.toMatchObject({
       code: IpcErrorCode.FORBIDDEN_SENDER
     })
     expect(audit.revealOriginalByHash).not.toHaveBeenCalled()
     expect(audit.clearAll).not.toHaveBeenCalled()
-    expect(audit.cleanupExpired).not.toHaveBeenCalled()
     expect(MockMainPreferenceServiceExport.preferenceService.set).not.toHaveBeenCalled()
   })
 
