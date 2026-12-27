@@ -22,6 +22,13 @@ export interface RequestDetailDialogProps {
   onOpenChange: (open: boolean) => void
 }
 
+export const auditTimestamp = new Intl.DateTimeFormat(undefined, {
+  timeZone: 'UTC',
+  hourCycle: 'h23',
+  dateStyle: 'medium',
+  timeStyle: 'long'
+})
+
 const statusLabels = {
   redacted: 'settings.redaction.overview.stat_redacted',
   clean: 'settings.redaction.audit.clean',
@@ -73,7 +80,7 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
           </DialogTitle>
           <DialogDescription className="text-xs tabular-nums">
             {request
-              ? new Date(request.createdAt).toLocaleString()
+              ? auditTimestamp.format(request.createdAt)
               : isLoading
                 ? t('settings.redaction.audit.detail_loading')
                 : t('settings.redaction.audit.load_failed')}
@@ -103,13 +110,13 @@ export function RequestDetailDialog({ requestId, onOpenChange }: RequestDetailDi
             )}
             <ScrollArea className="min-h-0 max-h-[55dvh]" contentProps={{ className: 'pr-1' }}>
               <div className="divide-y divide-border-subtle">
-                {data.hits.length === 0 ? (
-                  <div className="py-5 text-center text-xs text-muted-foreground">
-                    {t('settings.redaction.audit.no_hits')}
-                  </div>
-                ) : (
-                  data.hits.map((hit) => <RedactionValueRow key={hit.id} item={hit} />)
-                )}
+                {data.hits.length === 0
+                  ? request.status === 'clean' && (
+                      <div className="py-5 text-center text-xs text-muted-foreground">
+                        {t('settings.redaction.audit.no_hits')}
+                      </div>
+                    )
+                  : data.hits.map((hit) => <RedactionValueRow key={hit.id} item={hit} />)}
               </div>
             </ScrollArea>
           </>

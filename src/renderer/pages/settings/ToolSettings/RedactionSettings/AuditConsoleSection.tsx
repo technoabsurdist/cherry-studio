@@ -32,7 +32,7 @@ import {
 import { settingsSelectContentClassName } from '../../settingsStyles'
 import { layerIndicators, RequestRoute } from './RedactionIndicators'
 import { RedactionValueRow } from './RedactionValueRow'
-import { RequestDetailDialog } from './RequestDetailDialog'
+import { auditTimestamp, RequestDetailDialog } from './RequestDetailDialog'
 
 export interface AuditConsoleSectionProps {
   days: RedactionRetentionDays
@@ -49,14 +49,15 @@ const PAGE_SIZE = 50
 
 function RequestRow({ row, onOpen }: { row: RedactionAuditRecord; onOpen?: (id: string) => void }) {
   const { t } = useTranslation()
-  const time = new Date(row.createdAt)
+  const time = new Date(row.createdAt).toISOString()
   const content = (
     <>
       <time
-        dateTime={time.toISOString()}
+        dateTime={time}
         className="text-xs text-muted-foreground tabular-nums"
-        title={time.toLocaleString()}>
-        {time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false })}
+        title={auditTimestamp.format(row.createdAt)}>
+        {time.slice(11, 16)}
+        {!onOpen && <span className="block">UTC</span>}
       </time>
       <RequestRoute request={row} />
       <span className="col-start-2 row-start-2 flex flex-wrap items-center gap-3 @[540px]/redaction:col-auto @[540px]/redaction:row-auto">
@@ -325,16 +326,15 @@ function AuditPage({
 
   const groupedRequests = useMemo(() => {
     const groups = new Map<string, RedactionAuditRecord[]>()
-    const today = new Date().toDateString()
     for (const row of requests.data?.slice(0, PAGE_SIZE) ?? []) {
-      const date = new Date(row.createdAt)
-      const label = date.toDateString() === today ? t('settings.redaction.hero.today') : date.toLocaleDateString()
-      const rows = groups.get(label) ?? []
+      const day = new Date(row.createdAt).toISOString().slice(0, 10)
+      const rows = groups.get(day) ?? []
       rows.push(row)
-      groups.set(label, rows)
+      groups.set(day, rows)
     }
     return [...groups]
-  }, [requests.data, t])
+  }, [requests.data])
+  const today = new Date().toISOString().slice(0, 10)
 
   const empty = mode === 'live' ? !filteredLiveEvents.length : !current?.data?.length
   const EmptyIcon = filtered ? SearchX : mode === 'live' ? Radio : FileSearch
@@ -375,7 +375,9 @@ function AuditPage({
       ) : mode === 'requests' ? (
         groupedRequests.map(([day, rows]) => (
           <div key={day}>
-            <h3 className="px-2 pb-2 text-xs font-medium text-muted-foreground">{day}</h3>
+            <h3 className="px-2 pb-2 text-xs font-medium text-muted-foreground">
+              {day === today ? t('settings.redaction.hero.today') : day} (UTC)
+            </h3>
             <div className="divide-y divide-border-subtle border-t border-border-subtle">
               {rows.map((row) => (
                 <RequestRow key={row.id} row={row} onOpen={onOpen} />

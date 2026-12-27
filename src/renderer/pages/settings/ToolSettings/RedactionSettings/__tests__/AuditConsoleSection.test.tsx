@@ -1,13 +1,15 @@
 import '@testing-library/jest-dom/vitest'
 import { mockDataApiService, MockDataApiUtils } from '@test-mocks/renderer/DataApiService'
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { Activity } from 'react'
 import { SWRConfig } from 'swr'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RedactionLiveEvent, RedactionOverviewStats } from '@shared/data/types/redaction'
 
 import { AuditConsoleSection } from '../AuditConsoleSection'
+import { RedactionValueRow } from '../RedactionValueRow'
 
 const { mockIpcRequest, mockIpcOn, mockToastSuccess, mockToastError, liveListeners } = vi.hoisted(() => {
   const listeners = new Set<(event: RedactionLiveEvent) => void>()
@@ -95,7 +97,7 @@ const hit = {
   occurrences: 2,
   restoredOccurrences: 2,
   createdAt: Date.now()
-}
+} as const
 const value = {
   valueHash: 'hash-alice',
   maskedPreview: 'a***@example.com',
@@ -217,9 +219,47 @@ describe('AuditConsoleSection', () => {
     expect(await screen.findByText('settings.redaction.audit.empty_values')).toBeInTheDocument()
   })
 
+  it('groups requests across UTC midnight and keeps the same UTC time in the detail', async ({ onTestFinished }) => {
+    vi.setSystemTime(new Date('2026-12-27T10:00:00Z'))
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const user = userEvent.setup()
+    const latest = { ...request, createdAt: Date.parse('2026-12-27T00:59:00Z') }
+    const previous = {
+      ...request,
+      id: 'previous',
+      sourceName: 'Previous',
+      createdAt: Date.parse('2026-12-26T23:59:00Z')
+    }
+    mockDataApiService.get.mockImplementation(async (path) =>
+      path === '/redaction/requests' ? [latest, previous] : { request: latest, hits: [hit] }
+    )
+    openConsole()
+
+    const row = await screen.findByRole('button', { name: /Codex/ })
+    expect(screen.getByRole('heading', { name: /settings.redaction.hero.today.*UTC/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /2026-12-26.*UTC/ })).toBeInTheDocument()
+    const timestamp = within(row).getByText('00:59').title
+    expect(timestamp).toMatch(/00:59:00.*UTC/)
+    await user.click(row)
+    expect(await within(await screen.findByRole('dialog')).findByText(timestamp)).toBeInTheDocument()
+  })
+
   it('withholds the previous hit and its actions until the selected request resolves', async () => {
     const user = userEvent.setup()
-    const second = { ...request, id: 'req-2', sourceName: 'Second' }
+    const second = {
+      ...request,
+      id: 'req-2',
+      sourceName: 'Second',
+      status: 'degraded',
+      degradedReason: 'Detector timeout',
+      redactedCount: 0,
+      restoredCount: 0,
+      distinctValueCount: 0,
+      secretHits: 0,
+      ruleHits: 0
+    }
     const pending = Promise.withResolvers<unknown>()
     mockDataApiService.get.mockImplementation(async (path) => {
       if (path === '/redaction/requests') return [request, second]
@@ -235,7 +275,8 @@ describe('AuditConsoleSection', () => {
     expect(screen.queryByRole('button', { name: 'settings.redaction.audit.add_whitelist' })).not.toBeInTheDocument()
     expect(screen.getByText('settings.redaction.audit.detail_loading')).toBeInTheDocument()
     await act(async () => pending.resolve({ request: second, hits: [] }))
-    expect(await screen.findByText('settings.redaction.audit.no_hits')).toBeInTheDocument()
+    expect(await screen.findByText('Detector timeout')).toBeInTheDocument()
+    expect(screen.queryByText('settings.redaction.audit.no_hits')).not.toBeInTheDocument()
   })
 
   it('opens request details, reveals encrypted value, and adds to whitelist', async () => {
@@ -271,6 +312,43 @@ describe('AuditConsoleSection', () => {
     await user.click(byValue)
     expect(screen.queryByText('alice@example.com')).not.toBeInTheDocument()
     expect(await screen.findByText('a***@example.com')).toBeInTheDocument()
+  })
+
+  it.each(['window', 'tab'])('masks originals and discards pending reveals after hiding the %s', async (target) => {
+    const user = userEvent.setup()
+    const row = (mode: 'visible' | 'hidden') => (
+      <Activity mode={mode}>
+        <RedactionValueRow item={hit} />
+      </Activity>
+    )
+    const { rerender } = render(row('visible'))
+    const hideAndReturn = () => {
+      if (target === 'tab') {
+        rerender(row('hidden'))
+        rerender(row('visible'))
+      } else {
+        const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+        fireEvent(document, new Event('visibilitychange'))
+        visibility.mockReturnValue('visible')
+        fireEvent(document, new Event('visibilitychange'))
+        visibility.mockRestore()
+      }
+    }
+    const reveal = () => user.click(screen.getByRole('button', { name: 'settings.redaction.audit.reveal_original' }))
+    await reveal()
+    expect(await screen.findByText('alice@example.com')).toBeInTheDocument()
+    hideAndReturn()
+    expect(screen.getByText(hit.maskedPreview)).toBeInTheDocument()
+
+    const pending = Promise.withResolvers<{ value: string }>()
+    mockIpcRequest.mockReturnValueOnce(pending.promise)
+    await reveal()
+    hideAndReturn()
+    await act(async () => pending.resolve({ value: 'late@example.com' }))
+    expect(screen.queryByText('late@example.com')).not.toBeInTheDocument()
+    expect(screen.getByText(hit.maskedPreview)).toBeInTheDocument()
+    await reveal()
+    expect(await screen.findByText('alice@example.com')).toBeInTheDocument()
   })
 
   it('keeps request details masked when a reveal finishes after the dialog closes', async () => {
