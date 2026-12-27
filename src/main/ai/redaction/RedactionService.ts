@@ -313,11 +313,14 @@ export class RedactionService {
       case 'removeWhitelistItem':
         return save({ whitelist: current.whitelist.filter((item) => item.id !== change.id) })
       case 'setProviderExemption':
-        return save({
-          exemptProviderIds: change.exempt
-            ? [...new Set([...current.exemptProviderIds, change.providerId])]
-            : current.exemptProviderIds.filter((id) => id !== change.providerId)
-        })
+      case 'setModelExemption': {
+        const isModel = change.action === 'setModelExemption'
+        const key = isModel ? 'exemptModelIds' : 'exemptProviderIds'
+        const id = isModel ? change.modelId : change.providerId
+        const ids = current[key]
+        if (ids.includes(id) === change.exempt) return
+        return save({ [key]: change.exempt ? [...ids, id] : ids.filter((item) => item !== id) })
+      }
     }
   }
 
