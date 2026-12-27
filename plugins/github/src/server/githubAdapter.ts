@@ -122,12 +122,14 @@ export interface WorkspaceStatusQueryOptions {
   readonly signal?: AbortSignal
   readonly sessionId?: string
   readonly force?: boolean
+  /** Authorize each actual remote before reading its PR. Such reads cannot share a cached workspace result. */
+  readonly authForHost?: (host: string) => Promise<GhAuthStatus>
 }
 
 export interface GitHubAdapter {
   /** Identifies the current adapter cache generation; changes on account switches and cache clears. */
   getCacheIdentity(): string
-  getAuthStatus(signal?: AbortSignal, force?: boolean): Promise<GhAuthStatus>
+  getAuthStatus(signal?: AbortSignal, force?: boolean, host?: string): Promise<GhAuthStatus>
   getWorkspaceStatus(
     workspacePath: string,
     options?: AbortSignal | WorkspaceStatusQueryOptions
@@ -3630,9 +3632,7 @@ export function createGhCliGitHubAdapter(
     workspacePath: string,
     configuredHost: string,
     ghExecutablePath: string,
-    opts?: {
-      readonly signal?: AbortSignal
-      readonly sessionId?: string
+    opts?: WorkspaceStatusQueryOptions & {
       readonly parentFlight?: { readonly seq: number; readonly invalidate: () => void }
     }
   ): Promise<WorkspaceGitHubStatus> {
@@ -3680,7 +3680,10 @@ export function createGhCliGitHubAdapter(
 
     const remote = repo.remote
     const host = remote.host
-    const auth = await cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight)
+    const authenticate =
+      opts?.authForHost ??
+      ((host: string) => cachedReadAuthStatus(host, ghExecutablePath, signal, false, opts?.parentFlight))
+    const auth = await authenticate(host)
     let effectiveRemote = remote
     let effectiveAuth = auth
 
@@ -3717,10 +3720,7 @@ export function createGhCliGitHubAdapter(
           const sources = repo.provisionedPr ? [{ info: remote }] : repo.githubRemotes
           for (const entry of sources) {
             const candidateHost = normalizeGitHubHost(entry.info.host)
-            const candidateAuth =
-              candidateHost === normalizeGitHubHost(host)
-                ? auth
-                : await cachedReadAuthStatus(candidateHost, ghExecutablePath, signal, false, opts?.parentFlight)
+            const candidateAuth = candidateHost === normalizeGitHubHost(host) ? auth : await authenticate(candidateHost)
             if (!candidateAuth.installed || !candidateAuth.authenticated) continue
             try {
               const res = await cli.runGh(
@@ -3800,9 +3800,10 @@ export function createGhCliGitHubAdapter(
       return `${getCacheEpoch()}:${cacheInvalidationSeq}`
     },
 
-    async getAuthStatus(signal, force) {
+    async getAuthStatus(signal, force, host) {
       const settings = await getSettings()
-      return cachedReadAuthStatus(settings.githubHost, settings.ghExecutablePath, signal, force)
+      if (host && !isAcceptedGitHubHost(host, settings.githubHost)) throw new Error('Unknown GitHub host')
+      return cachedReadAuthStatus(host ?? settings.githubHost, settings.ghExecutablePath, signal, force)
     },
 
     async getWorkspaceStatus(workspacePath, signalOrOpts) {
@@ -3819,6 +3820,11 @@ export function createGhCliGitHubAdapter(
         prDefaultMergeMethod: settings.prDefaultMergeMethod
       })
 
+      if (queryOpts.authForHost) {
+        return withSettingDefaults(
+          await computeWorkspaceStatus(workspacePath, settings.githubHost, settings.ghExecutablePath, queryOpts)
+        )
+      }
       const cached = memoryCache.get<WorkspaceGitHubStatus>(cacheKey)
       if (!force && cached) {
         return withSettingDefaults(cached)
