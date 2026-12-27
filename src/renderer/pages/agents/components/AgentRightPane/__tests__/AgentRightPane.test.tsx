@@ -4626,6 +4626,20 @@ describe('AgentRightPane', () => {
     }))
     const user = userEvent.setup()
 
+    const environment = {
+      id: 'env-1',
+      name: 'Review',
+      path: '/user-repo',
+      pluginId: 'builtin.vcs',
+      provisionerId: 'worktree'
+    }
+    const binding = {
+      ...environment,
+      workspaceId: 'user-ws',
+      releasedAt: null,
+      createdAt: '2026-11-11T00:00:00.000Z',
+      updatedAt: '2026-11-11T00:00:00.000Z'
+    }
     const rightPanelScopes: AgentSessionScope[] = []
     const headerScopes: AgentSessionScope[] = []
     const detailsScopes: AgentSessionScope[] = []
@@ -4714,6 +4728,7 @@ describe('AgentRightPane', () => {
         <PluginUiHostProvider bridge={hostBridge}>
           <TestAgentRightPane
             sessionId="sys-sess"
+            environment={binding}
             workspaceId="sys-ws"
             workspacePath="/system-workspace"
             workspaceType="system"
@@ -4728,6 +4743,7 @@ describe('AgentRightPane', () => {
       expect(rightPanelScopes.length).toBeGreaterThan(0)
       expect(rightPanelScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4741,12 +4757,14 @@ describe('AgentRightPane', () => {
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       expect(headerScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
       })
       expect(detailsScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4759,6 +4777,7 @@ describe('AgentRightPane', () => {
       await waitFor(() => expect(diffScopes.length).toBeGreaterThan(0))
       expect(diffScopes.at(-1)).toEqual({
         sessionId: 'sys-sess',
+        environment: null,
         workspaceId: null,
         workspacePath: null,
         isStreaming: false
@@ -4769,6 +4788,7 @@ describe('AgentRightPane', () => {
         <PluginUiHostProvider bridge={hostBridge}>
           <TestAgentRightPane
             sessionId="user-sess"
+            environment={binding}
             workspaceId="user-ws"
             workspacePath="/user-repo"
             workspaceType="user"
@@ -4783,6 +4803,7 @@ describe('AgentRightPane', () => {
       await waitFor(() =>
         expect(rightPanelScopes.at(-1)).toEqual({
           sessionId: 'user-sess',
+          environment,
           workspaceId: 'user-ws',
           workspacePath: '/user-repo',
           isStreaming: false
@@ -4791,11 +4812,14 @@ describe('AgentRightPane', () => {
       await user.click(screen.getByRole('button', { name: 'agent.right_pane.tabs.details' }))
       expect(await screen.findByRole('button', { name: 'Git Header Action' })).toBeInTheDocument()
       expect(screen.getByText('Git Details Section')).toBeInTheDocument()
+      expect(detailsScopes.at(-1)?.environment).toEqual(environment)
+      expect(headerScopes.at(-1)?.environment).toEqual(environment)
 
       await openWorkbenchTool(user, 'changes')
       await waitFor(() =>
         expect(diffScopes.at(-1)).toEqual({
           sessionId: 'user-sess',
+          environment,
           workspaceId: 'user-ws',
           workspacePath: '/user-repo',
           isStreaming: false
