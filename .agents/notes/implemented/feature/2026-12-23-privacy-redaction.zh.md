@@ -13,13 +13,13 @@ Status: implemented
 Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱敏子系统：
 
 1. **高可用不变量（P0）。**
-   - 默认关闭且零开销旁路：全局关闭时 `privacyRedactionFeature.applies()` 在触碰提示词、流或存储前直接返回 `false`。
+   - 功能默认关闭。关闭时，`privacyRedactionFeature.applies()` 跳过中间件与审计写入。
    - 非侵入式中间件：不修改已持久化的聊天记录和数据库消息格式。
-   - 超时与默认 Fail-Open 降级：检测器异常、超时或熔断时放行原内容（仅 L3 失败时保留 L1+L2 结果）并记录 `status = 'degraded'`；用户可显式选择 `fail-closed`。
-   - 异步非阻塞审计写入：SQLite 落盘（`RedactionAuditService`）与 `redaction.live_event` 推送永不向 AI 主链路抛错或造成阻塞。
-   - 前缀缓冲流式还原：普通文本原速直出；仅在可能匹配 `[CS_` 占位符前缀时短暂缓冲，并在结束、报错或中止时强制冲刷缓冲区，确保零丢字。
+   - 默认采用 `fail-open`。检测失败或未完成时，审计标记为 `degraded`，已匹配的部分仍可脱敏，未检查的文本可能发往服务商。选择 `fail-closed` 后，请求在发送前阻断，也不会重试或切换备用模型。
+   - 响应流无需等待 SQLite 写入。清空记录时，已排队的写入也会作废。
+   - 流式文本暂存可能的占位符前缀。结束、报错或中止时，仍在读取的客户端会收到剩余文本。推理内容的签名可能延迟到达，因此从首个已知占位符起最多缓存 8,192 个 UTF-16 码元，超限后原样传递该块的剩余内容。
    - 协议安全占位符（`[CS_<TYPE>_<N>]`）：JSON 安全令牌仅替换可读文本与工具字符串值，完整保留厂商加密或签名块（`providerOptions`、`thoughtSignature`、`redacted_thinking`、`reasoning_details`）。
-   - 会话级映射隔离：`SessionMapperRegistry` 将占位符复用限定在单会话（`topicId`、`conversation.id` 或 `requestId`）及有界 LRU/TTL 注册表（200 个会话、1 小时 TTL）内。
+   - 会话注册表按检测层和类别保存哈希与占位符编号，每个会话最多 5,000 条映射，最多保留 200 个会话，空闲期限为一小时。每次服务商调用独立管理还原所需的原文。
    - 一键暂停：页头常驻总开关可立即停止拦截，不清空规则与白名单。
 
 2. **三层检测引擎。**
@@ -29,15 +29,15 @@ Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱
 
 3. **统一拦截层。**
    - `privacyRedactionFeature` 注册于 `buildAgentParams` 的 `INTERNAL_FEATURES`，统一覆盖 Cherry 对话、内置 Agent 与 Unified Gateway 调用。
-   - 出站 `transformParams` 脱敏可读文本与工具结果字符串；启用 L3 时每次请求仅执行一次批量 NER 推理。
-   - 入站 `wrapGenerate` 与 `wrapStream` 在本地或 MCP 工具执行前还原文本、思考内容与工具调用参数，并统计 `restoredCount` 与 `unrestoredCount`。
-   - 默认豁免本地提供方与模型（`ollama`、`lmstudio`、本地 LLM 提供方及回环地址），并支持用户自定义提供方/模型豁免。
+   - 出站 `transformParams` 对可读文本、工具参数和工具结果进行脱敏。上下文压缩和工具参数修复按目标模型的豁免设置执行。需要脱敏的 Anthropic 请求在本地估算令牌数。
+   - 入站 `wrapGenerate` 和 `wrapStream` 在执行工具前还原文本、缓冲区限制内的未签名推理内容和工具参数，同时记录 `restoredCount` 与 `unrestoredCount`。
+   - 本地模型豁免开关控制本地提供方和回环地址。用户也可以明确豁免某个提供方或该提供方下的单个模型。
 
 4. **单页 UX。**
    - 管理与可观测收敛在 **设置 › 工具 › 脱敏**（`/settings/redaction`，`src/renderer/pages/settings/ToolSettings/RedactionSettings/`）。主页面默认直接展示概览视图（KPI 概览、趋势条、多股 SVG 流向图、无边框来源摘要与平铺的按请求 / 按值 / 实时视图，含显式查看原文与一键加白），并通过右上角 **规则与配置 ›** 进入页内二级配置页（返回按钮、总开关、分层开关、`astrlink-guard-int8` 下载/进度/取消/移除控件、自定义规则、白名单、豁免名单、失败模式、保留期与清空日志）。
 
 5. **加密审计存储（方案 B）。**
-   - SQLite 表 `redaction_request_audit` 与 `redaction_value_hit`（迁移 `0068_redaction_audit.sql`）保存 `maskedPreview`、SHA-256 `valueHash` 与经 `safeStorage` 加密的原文（`src/main/utils/redactionValueCrypto.ts`），支持 7 天或 30 天自动清理与手动清空。
+   - SQLite 表 `redaction_request_audit` 与 `redaction_value_hit`（迁移 `0068_redaction_audit.sql`）保存 `maskedPreview`、SHA-256 `valueHash` 与经 `safeStorage` 加密的原文（`src/main/data/services/redactionValueCrypto.ts`），支持 7 天或 30 天自动清理与手动清空。
    - 当 `safeStorage` 不可用或 Linux 使用 `basic_text` 时，平滑降级为 `masked_only`（`encryptedOriginal = null`），绝不落盘明文。
 
 ## 考虑过的替代方案
@@ -50,8 +50,8 @@ Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱
 
 ## 后果
 
-- 默认关闭状态下零运行时开销，不改动既有聊天记录与提供方行为。
-- 开启 L3 的用户仅需一次性下载约 39 MB 模型（复用 `onnxruntime-node`），推理在独立进程中执行；冷启动或瞬时卡顿会在 150 ms 后于 `fail-open` 模式下静默降级至 L1+L2。
+- 关闭脱敏时，请求跳过脱敏中间件。已保存的会话历史保留原有格式。
+- L3 需一次性下载约 39 MB 模型，在独立进程中使用 CPU 推理。推理超过 150 毫秒或输入超限时，`fail-open` 模式继续应用 L1 与 L2。
 - 卸载 `astrlink-guard-int8` 时，`taskHooks.ts` 会自动关闭 `layers.localModel`，避免配置与本地资产状态不一致。
 
 ## 验证
@@ -64,7 +64,7 @@ Cherry Studio 已交付一条以高可用为首要原则的本地可选隐私脱
 - AC6 — `pnpm test:main src/main/ai/redaction/__tests__/streamRestorer.test.ts src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`：已验证跨分片流式还原、结束时强制冲刷缓冲以及已恢复/未恢复计数。
 - AC7 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`：已验证工具调用 JSON 参数还原保持合法语法，且厂商加密/签名块保持原样。
 - AC8 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`：已验证检测器异常与 L3 超时在 `fail-open` 模式下安全降级（放行原文本/L1+L2 结果并记录 `status = 'degraded'`），在 `fail-closed` 模式下抛出 `RedactionBlockedError`。
-- AC9 — `pnpm test:main src/main/data/services/__tests__/RedactionAuditService.test.ts src/main/ai/redaction/__tests__/valueCrypto.test.ts` 与 `pnpm db:migrations:check`：已验证 SQLite 迁移 `0068_redaction_audit.sql`、`safeStorage` 加密及 `masked_only` 降级、默认打码响应以及 7/30 天清理与手动清空。
+- AC9 — `pnpm test:main src/main/data/services/__tests__/RedactionAuditService.test.ts src/main/data/services/__tests__/redactionValueCrypto.test.ts src/main/data/services/__tests__/redactionPreview.test.ts` 与 `pnpm db:migrations:check`：已验证 SQLite 迁移 `0068_redaction_audit.sql`、`safeStorage` 加密及 `masked_only` 降级、默认打码响应以及 7/30 天清理与手动清空。
 - AC10 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts src/main/ipc/handlers/__tests__/redaction.test.ts src/main/data/services/__tests__/ProviderService.delete.test.ts` 本地及回环地址豁免受本地模型开关控制。显式豁免按服务商或包含服务商前缀的完整模型 ID 生效。删除自定义服务商时，同一事务会撤销该服务商及其模型的豁免。
 - AC11 — `pnpm test:renderer src/renderer/pages/settings/ToolSettings/RedactionSettings/__tests__/RedactionSettings.test.tsx` 从概览进入“规则与配置”。测试覆盖导航、连续修改、保存失败、检测层开关、下载与移除状态、规则校验、白名单、豁免和清空记录前的确认。
 - AC12 — `pnpm test:main src/main/ai/localModel/installation/__tests__/modelBundles.test.ts src/main/ai/localModel/capabilities/__tests__/taskHooks.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/bioDecoder.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/RedactionInferenceService.test.ts src/main/ai/localModel/runtime/utilityEntries/__tests__/inferenceRedactionHandlers.test.ts` 测试覆盖七个固定版本的模型文件、安装与卸载钩子、分词位置、窗口重叠、无效推理结果、150 毫秒超时，以及连续三次失败后熔断 30 秒。

@@ -13,13 +13,13 @@ Users send source code, logs, credentials, and personal information to cloud LLM
 Cherry Studio ships an opt-in local privacy redaction subsystem anchored on main-path high availability first:
 
 1. **High-availability invariants (P0).**
-   - Default OFF with zero-overhead bypass: `privacyRedactionFeature.applies()` exits before touching prompts, streams, or storage when disabled.
+   - The feature is off by default. When disabled, `privacyRedactionFeature.applies()` skips middleware and audit writes.
    - Non-invasive middleware: persisted chat history and database message formats stay untouched.
-   - Timeout and Fail-Open default: detector failures, timeouts, or circuit-breaker trips forward original content (or L1+L2 results when only L3 fails) and record `status = 'degraded'`. Users may explicitly opt into `fail-closed`.
-   - Asynchronous non-blocking audit writes: SQLite writes (`RedactionAuditService`) and `redaction.live_event` broadcasts never throw into or stall AI streams.
-   - Prefix-buffered streaming restoration: ordinary tokens pass through immediately; only potential `[CS_` placeholder prefixes buffer briefly, and buffers flush on end, error, or abort so zero characters are swallowed.
+   - With the default `fail-open` policy, failed or incomplete scans mark the audit as `degraded` and may forward unchecked text. Completed matches can still be applied. In `fail-closed` mode the request stops before transmission, including retries and fallback models.
+   - The response stream does not wait for SQLite persistence. Clearing the log discards queued writes.
+   - Text restoration buffers potential placeholder prefixes and flushes the tail to an open reader on end, error or abort. Reasoning may carry a late signature. After a known placeholder, the stream holds up to 8,192 UTF-16 units and preserves the remaining block verbatim if it exceeds that limit.
    - Protocol-safe placeholders (`[CS_<TYPE>_<N>]`): JSON-safe tokens replace only readable text and tool string values while preserving provider encrypted/signed blocks (`providerOptions`, `thoughtSignature`, `redacted_thinking`, `reasoning_details`).
-   - Session-scoped mapping: `SessionMapperRegistry` isolates placeholder reuse per session (`topicId`, `conversation.id`, or `requestId`) inside a bounded LRU/TTL registry (200 sessions, 1 hour TTL).
+   - The session registry stores hashes and token numbers by layer and category. It bounds each session to 5,000 mappings and keeps up to 200 sessions with a one-hour idle limit. Originals used for restoration belong to the individual provider call.
    - One-click pause: a persistent master switch in the page header disables interception immediately without deleting rules or whitelists.
 
 2. **Three detection layers.**
@@ -29,15 +29,15 @@ Cherry Studio ships an opt-in local privacy redaction subsystem anchored on main
 
 3. **Unified interception.**
    - `privacyRedactionFeature` runs in `buildAgentParams` (`INTERNAL_FEATURES`) to cover Cherry chat, built-in Agents, and Unified Gateway callers.
-   - Outbound `transformParams` masks readable text and tool-result strings, issuing one batched L3 NER call per request when enabled.
-   - Inbound `wrapGenerate` and `wrapStream` restore text, reasoning, and tool-call arguments before local or MCP tool execution and record `restoredCount` and `unrestoredCount`.
-   - Local providers/models (`ollama`, `lmstudio`, local LLM providers, loopback base URLs) and user-configured provider/model exemptions bypass interception.
+   - Outbound `transformParams` masks readable text, tool arguments and tool results. Compression and tool repair apply the destination model’s policy. Protected Anthropic token counts use a local estimate.
+   - Inbound `wrapGenerate` and `wrapStream` restore text, unsigned reasoning within the buffer limit and tool arguments before execution. They record `restoredCount` and `unrestoredCount`.
+   - The local-model exemption switch covers local providers and loopback addresses. Explicit exemptions target a provider or a model within that provider.
 
 4. **Single-page UX.**
    - Management and observability live under **Settings › Tools › Redaction** (`/settings/redaction`, `src/renderer/pages/settings/ToolSettings/RedactionSettings/`). The main view opens directly to the overview canvas (KPI hero, sparkline, multi-strand SVG flow diagram, borderless source summary, and flat By Request / By Value / Live console with reveal and 1-click whitelist), with a **Rules & Config ›** link entering an in-page second-level configuration view (Back button, master switch, layer toggles, `astrlink-guard-int8` download/progress/cancel/remove controls, custom rules, whitelist, exemptions, failure mode, retention, and log clearing).
 
 5. **Encrypted audit storage (Option B).**
-   - SQLite tables `redaction_request_audit` and `redaction_value_hit` (migration `0068_redaction_audit.sql`) store `maskedPreview`, SHA-256 `valueHash`, and `safeStorage`-encrypted originals (`src/main/utils/redactionValueCrypto.ts`), supporting 7-day or 30-day automatic cleanup and manual clearing.
+   - SQLite tables `redaction_request_audit` and `redaction_value_hit` (migration `0068_redaction_audit.sql`) store `maskedPreview`, SHA-256 `valueHash`, and `safeStorage`-encrypted originals (`src/main/data/services/redactionValueCrypto.ts`), supporting 7-day or 30-day automatic cleanup and manual clearing.
    - When `safeStorage` is unavailable or Linux reports `basic_text`, storage degrades to `masked_only` (`encryptedOriginal = null`) without ever writing plaintext.
 
 ## Alternatives considered
@@ -50,8 +50,8 @@ Cherry Studio ships an opt-in local privacy redaction subsystem anchored on main
 
 ## Consequences
 
-- Default users see zero runtime overhead and no change to persisted chat history or existing providers.
-- Users who enable L3 download ~39 MB once (reusing `onnxruntime-node`) and run NER inference off the main thread; cold starts or transient hangs degrade silently to L1+L2 after 150 ms in `fail-open` mode.
+- With redaction disabled, requests skip the redaction middleware. Stored conversation history keeps its original format.
+- L3 uses a one-time download of about 39 MB and runs on the CPU in a utility process. A 150 ms timeout or oversized input leaves L1 and L2 active in `fail-open` mode.
 - Uninstalling `astrlink-guard-int8` disables `layers.localModel` via `taskHooks.ts` so configuration stays consistent with installed assets.
 
 ## Verification
@@ -64,7 +64,7 @@ Cherry Studio ships an opt-in local privacy redaction subsystem anchored on main
 - AC6 — `pnpm test:main src/main/ai/redaction/__tests__/streamRestorer.test.ts src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`: verified split-chunk streaming restoration, forced flush on termination, and restored/unrestored counts.
 - AC7 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`: verified tool-call JSON argument restoration preserves valid JSON while provider encrypted/signed blocks remain intact.
 - AC8 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts`: verified detector exceptions and L3 timeouts degrade safely to original/L1+L2 text with `status = 'degraded'` in `fail-open` mode and throw `RedactionBlockedError` in `fail-closed` mode.
-- AC9 — `pnpm test:main src/main/data/services/__tests__/RedactionAuditService.test.ts src/main/ai/redaction/__tests__/valueCrypto.test.ts` and `pnpm db:migrations:check`: verified SQLite migration `0068_redaction_audit.sql`, `safeStorage` encryption with `masked_only` fallback, default masked lists, and 7/30-day cleanup + manual clear.
+- AC9 — `pnpm test:main src/main/data/services/__tests__/RedactionAuditService.test.ts src/main/data/services/__tests__/redactionValueCrypto.test.ts src/main/data/services/__tests__/redactionPreview.test.ts` and `pnpm db:migrations:check`: verified SQLite migration `0068_redaction_audit.sql`, `safeStorage` encryption with `masked_only` fallback, default masked lists, and 7/30-day cleanup + manual clear.
 - AC10 — `pnpm test:main src/main/ai/redaction/__tests__/privacyRedactionFeature.test.ts src/main/ipc/handlers/__tests__/redaction.test.ts src/main/data/services/__tests__/ProviderService.delete.test.ts` Local and loopback exemptions follow the local-model switch. Explicit exemptions apply to the selected provider or its fully qualified model ID. Deleting a custom provider revokes its exemptions in the same transaction.
 - AC11 — `pnpm test:renderer src/renderer/pages/settings/ToolSettings/RedactionSettings/__tests__/RedactionSettings.test.tsx` The overview links to Rules & Config. Tests cover navigation, independent edits, failed saves, layer controls, download and removal states, rule validation, whitelist entries, exemptions and confirmation before clearing logs.
 - AC12 — `pnpm test:main src/main/ai/localModel/installation/__tests__/modelBundles.test.ts src/main/ai/localModel/capabilities/__tests__/taskHooks.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/bioDecoder.test.ts src/main/ai/localModel/capabilities/redaction/__tests__/RedactionInferenceService.test.ts src/main/ai/localModel/runtime/utilityEntries/__tests__/inferenceRedactionHandlers.test.ts` Tests cover the seven pinned files, installation hooks, token offsets, overlapping windows, invalid inference results, the 150 ms deadline and the 30 s circuit breaker after three consecutive failures.
