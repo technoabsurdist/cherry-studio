@@ -1,7 +1,13 @@
 import * as z from 'zod'
 
 import { ComponentChangeSchema, McpComponentAccessSchema, McpServerTypeSchema } from '@shared/data/types/mcpServer'
-import { pageRoute, surfaceOwner, surfaceReading, surfaceScope } from '@shared/utils/pluginSurfaces'
+import {
+  pageActionPreviewLimit,
+  pageRoute,
+  surfaceOwner,
+  surfaceReading,
+  surfaceScope
+} from '@shared/utils/pluginSurfaces'
 
 import { defineRoute } from '../define'
 
@@ -206,7 +212,7 @@ export const pluginRequestSchemas = {
       z.strictObject({
         kind: z.literal('quote'),
         sessionId: z.string().min(1),
-        selectedText: z.string().min(1).max(8192)
+        selectedText: z.string().min(1).max(pageActionPreviewLimit)
       }),
       z.strictObject({ kind: z.literal('done') })
     ])
